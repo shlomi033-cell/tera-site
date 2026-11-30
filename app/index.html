@@ -89,23 +89,43 @@ const bdi = (s) => '<bdi>' + esc(s) + '</bdi>';
 const human = (b) => { b = Number(b || 0); const u = ['B', 'KB', 'MB', 'GB']; let i = 0; while (b >= 1024 && i < 3) { b /= 1024; i++; } return (i ? b.toFixed(1) : b) + ' ' + u[i]; };
 const toast = (t) => { const e = $('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => (e.style.display = 'none'), 3500); };
 
-// ---- sign-in (Google Identity Services token client). The token lives 1 hour; it is kept so a reload does not ask again.
+// ---- sign-in. Google gives a web page a 1-hour token only, and a renewal popup is blocked unless the user taps.
+// The TERA auth worker (web-auth) holds the client secret and turns one sign-in into a refresh token kept on the device,
+// so the app renews silently and asks again only if access was revoked or the app went unused for about 6 months.
+const AUTH = 'https://tera-auth.beitel.workers.dev';
 let tc = null, waiters = [];
 let tok = (() => { try { const t = JSON.parse(localStorage.tok || 'null'); return t && t.exp > Date.now() + 60000 ? t : null; } catch { return null; } })();
 function gisReady() {
   if (!CLIENT_ID) return showMsg('חסר מזהה התחברות של Google (שלב 2 בהגדרת TERA).');
-  tc = google.accounts.oauth2.initTokenClient({ client_id: CLIENT_ID, scope: 'https://www.googleapis.com/auth/drive',
-    callback: (r) => { if (r.error) return fail(r.error); tok = { v: r.access_token, exp: Date.now() + r.expires_in * 1000 }; localStorage.tok = JSON.stringify(tok); localStorage.signed = '1'; const w = waiters; waiters = []; w.forEach((x) => x[0](tok.v)); },
+  tc = google.accounts.oauth2.initCodeClient({ client_id: CLIENT_ID, scope: 'https://www.googleapis.com/auth/drive', ux_mode: 'popup',
+    callback: (r) => (r.error ? fail(r.error) : grant({ code: r.code }).then((v) => settle(0, v), (e) => fail(e.message))),
     error_callback: (e) => fail(e.type || 'popup') });
   start();
 }
-function fail(e) { const w = waiters; waiters = []; w.forEach((x) => x[1](new Error(e))); tok = null; signInScreen(); } // expired and the silent renewal was blocked: one tap signs in again
+async function grant(body) { // {code} from the sign-in popup, or {refresh_token} -> a fresh 1-hour token
+  const r = await fetch(AUTH, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const t = await r.json().catch(() => ({}));
+  if (!r.ok || !t.access_token) { const e = new Error(t.error || 'auth ' + r.status); e.dead = r.status === 400 || r.status === 401; throw e; }
+  if (t.refresh_token) localStorage.rt = t.refresh_token;
+  else if (body.code) { // Google sends a refresh token only on the first consent: drop this grant so the next sign-in brings one
+    fetch('https://oauth2.googleapis.com/revoke', { method: 'POST', body: new URLSearchParams({ token: t.access_token }) }).catch(() => {});
+    throw new Error('again');
+  }
+  tok = { v: t.access_token, exp: Date.now() + t.expires_in * 1000 }; localStorage.tok = JSON.stringify(tok);
+  return tok.v;
+}
+function settle(i, x) { const w = waiters; waiters = []; w.forEach((p) => p[i](x)); }
+function fail(e) { settle(1, new Error(e)); tok = null; localStorage.removeItem('tok'); signInScreen(e === 'again'); }
 function token() {
   if (tok && tok.exp > Date.now() + 60000) return Promise.resolve(tok.v);
-  return new Promise((res, rej) => { waiters.push([res, rej]); if (waiters.length === 1) tc.requestAccessToken({ prompt: localStorage.signed ? '' : 'consent' }); });
+  return new Promise((res, rej) => {
+    waiters.push([res, rej]); if (waiters.length > 1) return;
+    if (!localStorage.rt) return tc.requestCode(); // a popup: works only from a tap on the sign-in button
+    grant({ refresh_token: localStorage.rt }).then((v) => settle(0, v), (e) => { if (!e.dead) return settle(1, e); localStorage.removeItem('rt'); fail(e.message); }); // offline keeps the refresh token
+  });
 }
-function signInScreen() {
-  $('list').innerHTML = '<div class="msg">כדי לראות את הקבצים שלך ב-TERA צריך להתחבר לחשבון Google.<br><br><button class="btn" id="bIn">התחברות עם Google</button></div>';
+function signInScreen(again) {
+  $('list').innerHTML = '<div class="msg">' + (again ? 'עוד לחיצה אחת על "התחברות" כדי שהחיבור יישמר במכשיר.' : 'כדי לראות את הקבצים שלך ב-TERA צריך להתחבר לחשבון Google.') + '<br><br><button class="btn" id="bIn">התחברות עם Google</button></div>';
   $('bIn').onclick = () => { tok = null; token().then(start, () => toast('ההתחברות לא הושלמה')); };
 }
 async function api(url, o = {}, again) {
@@ -135,8 +155,8 @@ async function listIn(id) {
 }
 const cur = () => stack[stack.length - 1];
 async function start() {
-  if (!tok) return signInScreen(); // a sign-in popup may only open from a tap
-  try { await findRoot(); } catch (e) { return showMsg(e.message); }
+  if (!tok && !localStorage.rt) return signInScreen(); // a sign-in popup may only open from a tap
+  try { await findRoot(); } catch (e) { return tok || localStorage.rt ? showMsg(e.message) : signInScreen(); }
   if (!stack.length) stack = [{ id: rootId, name: 'TERA' }];
   $('fab').hidden = false; loadShare(); show();
 }

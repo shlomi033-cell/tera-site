@@ -22,9 +22,12 @@
   .ib { background:none; border:0; color:inherit; font-size:22px; padding:6px 8px; border-radius:8px; min-width:44px; min-height:44px; }
   .ib:active { background:rgba(255,255,255,.15); }
   .crow { display:flex; align-items:center; gap:8px; margin-top:8px; }
-  #crumbs { display:flex; flex-wrap:wrap; gap:4px; font-size:14px; flex:1; min-width:0; }
+  #crumbs { display:flex; align-items:center; gap:4px; font-size:14px; flex:1; min-width:0; overflow-x:auto; scrollbar-width:none; }
+  #crumbs::-webkit-scrollbar { display:none; }
+  #crumbs .sep { flex:none; color:rgba(255,255,255,.5); }
+  #bUp { min-width:36px; min-height:36px; padding:0 6px; font-size:22px; }
   #credit { color:rgba(255,255,255,.6); font-size:11px; white-space:nowrap; }
-  #crumbs button { background:rgba(255,255,255,.12); color:#fff; border:0; border-radius:14px; padding:4px 10px; max-width:60vw; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #crumbs button { flex:none; background:rgba(255,255,255,.12); color:#fff; border:0; border-radius:14px; padding:4px 10px; max-width:60vw; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   #crumbs button:last-child { background:var(--y); color:var(--navy); font-weight:600; }
   form#sf { display:flex; gap:6px; margin-top:8px; }
   form#sf input { flex:1; border:0; border-radius:10px; padding:10px 12px; font-size:16px; }
@@ -84,7 +87,7 @@
     <button class="ib" id="bNew" aria-label="תיקייה חדשה">📁+</button>
   </div>
   <form id="sf" hidden><input id="q" type="search" placeholder="חיפוש לפי שם..." enterkeyhint="search"><button class="ib" type="button" id="bCloseS" aria-label="סגור חיפוש">✕</button></form>
-  <div class="crow"><div id="crumbs"></div><small id="credit">התוכנה פותחה על ידי שלומי אלנקרי · <bdi>V2.15.0</bdi></small></div>
+  <div class="crow"><button class="ib" id="bUp" aria-label="חזרה לתיקייה הקודמת" hidden>→</button><div id="crumbs"></div><small id="credit">התוכנה פותחה על ידי שלומי אלנקרי · <bdi>V2.16.0</bdi></small></div>
   <div id="share"><div id="shareTx"></div><div class="acts"><button class="btn" id="bShareUp">העלה לכאן</button><button class="btn2" id="bShareNo">ביטול</button></div></div>
 </header>
 <main>
@@ -187,9 +190,25 @@ async function show() {
   catch (e) { showMsg('לא ניתן לטעון: ' + e.message); }
 }
 function renderCrumbs() {
-  $('crumbs').innerHTML = stack.map((s, i) => `<button data-i="${i}">${bdi(s.name)}</button>`).join('');
+  $('bUp').hidden = stack.length < 2; $('credit').hidden = stack.length > 1; // inside a folder the path gets the whole row
+  $('crumbs').innerHTML = stack.map((s, i) => `${i ? '<span class="sep" aria-hidden="true">‹</span>' : ''}<button data-i="${i}">${bdi(s.name)}</button>`).join('');
   $('crumbs').querySelectorAll('button').forEach((b) => (b.onclick = () => { stack.length = Number(b.dataset.i) + 1; show(); }));
+  $('crumbs').scrollLeft = -$('crumbs').scrollWidth; // RTL: keep the end (the current folder) in view
+  guard();
 }
+$('bUp').onclick = () => { stack.pop(); show(); };
+// Android "back": leaves the selection, else goes up one folder. One extra history entry exists while either applies.
+let guarded = false;
+function guard() {
+  const need = selMode || stack.length > 1;
+  if (need && !guarded) { history.pushState({ g: 1 }, ''); guarded = true; }
+  else if (!need && guarded) { guarded = false; history.back(); }
+}
+addEventListener('popstate', () => {
+  if (!guarded) return; guarded = false;
+  if (selMode) { selMode = false; sel.clear(); paint(); } else if (stack.length > 1) { stack.pop(); show(); }
+  guard();
+});
 const icon = (f) => f.mimeType === FOLDER ? '📁' : /^image\//.test(f.mimeType) ? '🖼️' : /^video\//.test(f.mimeType) ? '🎬' : /^audio\//.test(f.mimeType) ? '🎵' : /pdf/.test(f.mimeType) ? '📕' : '📄';
 function render(list, search) {
   shown = list; // items that left the list (deleted, moved, another folder) leave the selection
@@ -210,12 +229,11 @@ let selMode = false, sel = new Set(), shown = [], lp = null, lpFired = false;
 const isDoc = (f) => f.mimeType.startsWith('application/vnd.google-apps.'); // folders and Google Docs: no file content
 const plain = (l) => l.filter((f) => !isDoc(f));
 const picked = () => shown.filter((f) => sel.has(f.id));
-function enterSel() { if (selMode) return; selMode = true; closeSearch(); history.pushState({ sel: 1 }, ''); }
-function exitSel() { if (!selMode) return; selMode = false; sel.clear(); if (history.state && history.state.sel) history.back(); paint(); }
-addEventListener('popstate', () => { if (selMode) { selMode = false; sel.clear(); paint(); } });
+function enterSel() { if (selMode) return; selMode = true; closeSearch(); }
+function exitSel() { if (!selMode) return; selMode = false; sel.clear(); paint(); }
 function toggle(id) { sel.has(id) ? sel.delete(id) : sel.add(id); if (!sel.size) return exitSel(); paint(); }
 function paint() {
-  document.body.classList.toggle('selm', selMode);
+  document.body.classList.toggle('selm', selMode); guard();
   $('topN').hidden = selMode; $('selBar').hidden = !selMode; $('fab').style.visibility = selMode ? 'hidden' : '';
   $('list').querySelectorAll('.row').forEach((r) => {
     const f = shown[r.dataset.i], on = !!f && sel.has(f.id); r.classList.toggle('on', on);

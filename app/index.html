@@ -13,6 +13,7 @@
 <style>
   :root { --navy:#10243e; --y:#f5b82e; --bg:#f4f6fb; --line:#e5e7eb; --mut:#6b7280; --red:#b91c1c; }
   * { box-sizing:border-box; }
+  [hidden] { display:none !important; } /* display:flex on .top / #sf used to override the hidden attribute */
   body { margin:0; font-family:system-ui,"Segoe UI",Arial,sans-serif; background:var(--bg); color:var(--navy); -webkit-tap-highlight-color:transparent; }
   header { position:sticky; top:0; z-index:5; background:var(--navy); color:#fff; padding:10px 12px calc(10px) ; padding-top:max(10px,env(safe-area-inset-top)); }
   .top { display:flex; align-items:center; gap:10px; }
@@ -51,12 +52,31 @@
   #view { position:fixed; inset:0; background:#000; display:none; z-index:10; align-items:center; justify-content:center; }
   #view img, #view video { max-width:100%; max-height:100%; }
   #view .ib { position:absolute; top:max(10px,env(safe-area-inset-top)); left:10px; color:#fff; font-size:28px; }
+  .row { user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
+  .row .ck { display:none; flex:none; width:24px; height:24px; border:2px solid var(--mut); border-radius:6px; text-align:center; line-height:20px; font-size:16px; font-weight:700; }
+  .selm .row .ck { display:block; }
+  .selm .row .more { display:none; }
+  .row.on { background:#fff7e0; border-color:var(--y); }
+  .row.on .ck { background:var(--y); border-color:var(--y); }
+  .row.on .ck::after { content:'✓'; }
+  #selN { font-size:17px; }
+  #bSelAll { font-size:15px; font-weight:600; }
+  .acts6 { display:flex; margin-top:6px; }
+  .acts6 button { flex:1; background:none; border:0; color:#fff; font-size:12px; padding:4px 0; min-height:52px; border-radius:8px; display:flex; flex-direction:column; align-items:center; gap:2px; }
+  .acts6 button span { font-size:20px; }
+  .acts6 button:active { background:rgba(255,255,255,.15); }
+  .acts6 button:disabled { opacity:.35; }
+  .acts6 button.red { color:#fca5a5; }
   #toast { position:fixed; bottom:90px; right:50%; transform:translateX(50%); background:var(--navy); color:#fff; padding:10px 16px; border-radius:20px; font-size:14px; display:none; z-index:11; max-width:90vw; }
 </style>
 </head>
 <body>
 <header>
-  <div class="top">
+  <div id="selBar" hidden>
+    <div class="top"><button class="ib" id="bSelX" aria-label="בטל בחירה">✕</button><b id="selN" aria-live="polite"></b><button class="ib" id="bSelAll">בחר הכל</button></div>
+    <div class="acts6"><button data-a="down"><span>⬇️</span>הורד</button><button data-a="share"><span>📤</span>שתף</button><button data-a="move"><span>📂</span>העבר</button><button data-a="copy"><span>📑</span>העתק</button><button data-a="ren"><span>✏️</span>שנה שם</button><button data-a="del" class="red"><span>🗑️</span>מחק</button></div>
+  </div>
+  <div class="top" id="topN">
     <img src="icon-192.png" alt="">
     <b>TERA</b>
     <button class="ib" id="bInstall" aria-label="התקנה" hidden style="font-size:15px;font-weight:700;background:var(--y);color:var(--navy);padding:6px 12px">התקן</button>
@@ -64,7 +84,7 @@
     <button class="ib" id="bNew" aria-label="תיקייה חדשה">📁+</button>
   </div>
   <form id="sf" hidden><input id="q" type="search" placeholder="חיפוש לפי שם..." enterkeyhint="search"><button class="ib" type="button" id="bCloseS" aria-label="סגור חיפוש">✕</button></form>
-  <div class="crow"><div id="crumbs"></div><small id="credit">התוכנה פותחה על ידי שלומי אלנקרי · <bdi>V2.14.0</bdi></small></div>
+  <div class="crow"><div id="crumbs"></div><small id="credit">התוכנה פותחה על ידי שלומי אלנקרי · <bdi>V2.15.0</bdi></small></div>
   <div id="share"><div id="shareTx"></div><div class="acts"><button class="btn" id="bShareUp">העלה לכאן</button><button class="btn2" id="bShareNo">ביטול</button></div></div>
 </header>
 <main>
@@ -172,10 +192,62 @@ function renderCrumbs() {
 }
 const icon = (f) => f.mimeType === FOLDER ? '📁' : /^image\//.test(f.mimeType) ? '🖼️' : /^video\//.test(f.mimeType) ? '🎬' : /^audio\//.test(f.mimeType) ? '🎵' : /pdf/.test(f.mimeType) ? '📕' : '📄';
 function render(list, search) {
+  shown = list; // items that left the list (deleted, moved, another folder) leave the selection
+  for (const id of sel) if (!list.some((f) => f.id === id)) sel.delete(id);
+  if (selMode && !sel.size) exitSel();
   if (!list.length) return showMsg(search ? 'לא נמצאו קבצים בשם הזה.' : 'התיקייה ריקה. לחץ על + כדי להעלות קבצים.');
-  $('list').innerHTML = list.map((f, i) => `<div class="row" data-i="${i}"><span class="ic">${icon(f)}</span><div class="tx"><div class="nm">${bdi(f.name)}</div><div class="sub">${f.mimeType === FOLDER ? 'תיקייה' : human(f.size) + ' · ' + new Date(f.modifiedTime).toLocaleDateString('he-IL')}${search && f.where ? ' · בתוך: ' + bdi(f.where) : ''}</div></div><button class="ib more" data-m="${i}" aria-label="פעולות">⋮</button></div>`).join('');
-  $('list').querySelectorAll('.row').forEach((r) => (r.onclick = (ev) => { const f = list[r.dataset.i]; if (ev.target.dataset.m !== undefined) return menu(f); f.mimeType === FOLDER ? enter(f) : openFile(f); }));
+  $('list').innerHTML = list.map((f, i) => `<div class="row" data-i="${i}"><span class="ck" aria-hidden="true"></span><span class="ic">${icon(f)}</span><div class="tx"><div class="nm">${bdi(f.name)}</div><div class="sub">${f.mimeType === FOLDER ? 'תיקייה' : human(f.size) + ' · ' + new Date(f.modifiedTime).toLocaleDateString('he-IL')}${search && f.where ? ' · בתוך: ' + bdi(f.where) : ''}</div></div><button class="ib more" data-m="${i}" aria-label="פעולות">⋮</button></div>`).join('');
+  $('list').querySelectorAll('.row').forEach((r) => (r.onclick = (ev) => {
+    if (lpFired) return void (lpFired = false); // the long press already selected it
+    const f = list[r.dataset.i]; if (selMode) return toggle(f.id);
+    if (ev.target.dataset.m !== undefined) return menu(f); f.mimeType === FOLDER ? enter(f) : openFile(f);
+  }));
+  paint();
 }
+
+// ---- multi-select: long press (or "בחר" in the ⋮ menu) opens a top bar of actions; Android "back" leaves it
+let selMode = false, sel = new Set(), shown = [], lp = null, lpFired = false;
+const isDoc = (f) => f.mimeType.startsWith('application/vnd.google-apps.'); // folders and Google Docs: no file content
+const plain = (l) => l.filter((f) => !isDoc(f));
+const picked = () => shown.filter((f) => sel.has(f.id));
+function enterSel() { if (selMode) return; selMode = true; closeSearch(); history.pushState({ sel: 1 }, ''); }
+function exitSel() { if (!selMode) return; selMode = false; sel.clear(); if (history.state && history.state.sel) history.back(); paint(); }
+addEventListener('popstate', () => { if (selMode) { selMode = false; sel.clear(); paint(); } });
+function toggle(id) { sel.has(id) ? sel.delete(id) : sel.add(id); if (!sel.size) return exitSel(); paint(); }
+function paint() {
+  document.body.classList.toggle('selm', selMode);
+  $('topN').hidden = selMode; $('selBar').hidden = !selMode; $('fab').style.visibility = selMode ? 'hidden' : '';
+  $('list').querySelectorAll('.row').forEach((r) => {
+    const f = shown[r.dataset.i], on = !!f && sel.has(f.id); r.classList.toggle('on', on);
+    if (selMode) { r.setAttribute('role', 'checkbox'); r.setAttribute('aria-checked', on); } else { r.removeAttribute('role'); r.removeAttribute('aria-checked'); }
+  });
+  if (!selMode) return;
+  const l = picked(), fs = l.filter((f) => f.mimeType !== FOLDER), size = fs.reduce((s, f) => s + Number(f.size || 0), 0);
+  $('selN').innerHTML = `${l.length} נבחרו` + (size ? ` · <bdi>${human(size)}</bdi>` : '') + (size && fs.length < l.length ? ' + תיקיות' : '');
+  $('bSelAll').textContent = shown.every((f) => sel.has(f.id)) ? 'בטל הכל' : 'בחר הכל';
+  const off = { down: !plain(l).length, share: !plain(l).length, copy: !fs.length, ren: l.length !== 1 };
+  $('selBar').querySelectorAll('[data-a]').forEach((b) => (b.disabled = !!off[b.dataset.a]));
+}
+const lpStop = () => { if (lp) clearTimeout(lp.t); lp = null; };
+$('list').addEventListener('pointerdown', (e) => {
+  const r = e.target.closest('.row'); lpFired = false; lpStop(); if (!r || e.target.closest('.more')) return;
+  lp = { x: e.clientX, y: e.clientY, t: setTimeout(() => { lp = null; lpFired = true; if (navigator.vibrate) navigator.vibrate(30); enterSel(); toggle(shown[r.dataset.i].id); }, 500) };
+});
+$('list').addEventListener('pointermove', (e) => { if (lp && Math.hypot(e.clientX - lp.x, e.clientY - lp.y) > 10) lpStop(); });
+['pointerup', 'pointercancel'].forEach((t) => $('list').addEventListener(t, lpStop));
+$('list').addEventListener('contextmenu', (e) => { if (e.target.closest('.row')) e.preventDefault(); }); // no browser menu on long press
+$('bSelX').onclick = exitSel;
+$('bSelAll').onclick = () => { if (shown.every((f) => sel.has(f.id))) return exitSel(); shown.forEach((f) => sel.add(f.id)); paint(); };
+$('selBar').querySelector('.acts6').onclick = (e) => {
+  const b = e.target.closest('button'), l = picked(); if (!b || b.disabled) return;
+  const a = b.dataset.a; if (a !== 'del') exitSel(); // a failed delete stays selected (render drops the rest)
+  if (a === 'down') downAll(l);
+  else if (a === 'share') shareOut(l);
+  else if (a === 'move') startMove(l);
+  else if (a === 'copy') { const fs = l.filter((f) => f.mimeType !== FOLDER); if (fs.length < l.length) toast('תיקיות לא מועתקות, רק קבצים'); startMove(fs, true); }
+  else if (a === 'ren') rename(l[0]);
+  else if (a === 'del') trash(l);
+};
 function showMsg(t) { $('list').innerHTML = '<div class="msg">' + esc(t) + '</div>'; }
 async function enter(f) {
   if (f.path) stack = [{ id: rootId, name: 'TERA' }, ...f.path]; // from a search result
@@ -208,22 +280,39 @@ $('bCloseS').onclick = () => { closeSearch(); render(items, false); };
 $('sf').onsubmit = (e) => { e.preventDefault(); const t = $('q').value.trim(); if (t) search(t); };
 
 // ---- open / download / share out
-async function blobOf(f) { setBar('מוריד: ' + f.name, 0); try { return await (await api(`${API}/files/${f.id}?alt=media`)).blob(); } finally { setBar(); } }
+async function blobOf(f, pre = '') { setBar(pre + 'מוריד: ' + f.name, 0); try { return await (await api(`${API}/files/${f.id}?alt=media`)).blob(); } finally { setBar(); } }
 async function openFile(f) {
   if (f.mimeType.startsWith('application/vnd.google-apps.')) return void window.open(f.webViewLink, '_blank'); // Google Docs: no file content, open in Google
   try {
     const b = await blobOf(f), u = URL.createObjectURL(b);
     if (/^(image|video)\//.test(f.mimeType)) { $('viewIn').innerHTML = f.mimeType.startsWith('image/') ? `<img src="${u}" alt="">` : `<video src="${u}" controls autoplay></video>`; $('view').style.display = 'flex'; }
-    else { const a = document.createElement('a'); a.href = u; a.download = f.name; a.click(); setTimeout(() => URL.revokeObjectURL(u), 60000); }
+    else saveUrl(u, f.name);
   } catch (e) { toast('הפתיחה נכשלה: ' + e.message); }
 }
+function saveUrl(u, name) { const a = document.createElement('a'); a.href = u; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(u), 60000); }
+async function downAll(l) {
+  const fs = plain(l), skip = l.length - fs.length; let ok = 0;
+  for (let i = 0; i < fs.length; i++) {
+    try { saveUrl(URL.createObjectURL(await blobOf(fs[i], `${i + 1}/${fs.length} `)), fs[i].name); ok++; }
+    catch (e) { toast(`"${fs[i].name}" לא ירד: ${e.message}`); }
+  }
+  toast(`הורדו ${ok} מתוך ${fs.length}` + (skip ? ` (דולגו ${skip} תיקיות או מסמכי Google)` : ''));
+}
 $('bCloseV').onclick = () => { $('view').style.display = 'none'; $('viewIn').innerHTML = ''; };
-async function shareOut(f) {
+async function shareOut(l) {
+  const fs = plain(l); if (!fs.length) return toast('אפשר לשתף רק קבצים (לא תיקיות ולא מסמכי Google)');
+  const tot = fs.reduce((s, f) => s + Number(f.size || 0), 0);
+  if (tot > 50 * 2 ** 20 && !confirm(`לשתף ${human(tot)}?\nהקבצים יורדו קודם לטלפון.`)) return;
+  let files;
   try {
-    const file = new File([await blobOf(f)], f.name, { type: f.mimeType });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file], title: f.name });
-    else toast('השיתוף לא נתמך בדפדפן הזה');
-  } catch (e) { if (e.name !== 'AbortError') toast('השיתוף נכשל: ' + e.message); }
+    files = []; for (let i = 0; i < fs.length; i++) files.push(new File([await blobOf(fs[i], fs.length > 1 ? `${i + 1}/${fs.length} ` : '')], fs[i].name, { type: fs[i].mimeType }));
+    if (!navigator.canShare || !navigator.canShare({ files })) return toast('השיתוף לא נתמך בדפדפן הזה');
+    await navigator.share({ files });
+  } catch (e) {
+    // a long download uses up the tap's permission to share: one more tap on a ready button shares
+    if (e.name === 'NotAllowedError' && files) return sheet(files.length === 1 ? bdi(files[0].name) : `${files.length} קבצים מוכנים`, [['שתף עכשיו', () => navigator.share({ files }).catch(() => {})]]);
+    if (e.name !== 'AbortError') toast('השיתוף נכשל: ' + e.message);
+  }
 }
 
 // ---- change: new folder, rename, trash. Names stay unique in a folder: TERA on the PC maps the cloud by name
@@ -239,8 +328,11 @@ $('bNew').onclick = async () => {
 };
 function menu(f) {
   const dir = f.mimeType === FOLDER;
-  $('shT').innerHTML = bdi(f.name);
-  const acts = [...(dir ? [['פתח', () => enter(f)]] : [['פתח / הורד', () => openFile(f)], ['שתף...', () => shareOut(f)]]), ['שנה שם', () => rename(f)], ['העבר לתיקייה אחרת', () => startMove(f)], ['מחק (לסל של Drive)', () => trash(f), 'red']];
+  sheet(bdi(f.name), [...(dir ? [['פתח', () => enter(f)]] : [['פתח / הורד', () => openFile(f)], ['שתף...', () => shareOut([f])]]), ['שנה שם', () => rename(f)], ['העבר לתיקייה אחרת', () => startMove([f])],
+    ...(dir ? [] : [['העתק לתיקייה אחרת', () => startMove([f], true)]]), ['בחר כמה פריטים', () => { enterSel(); toggle(f.id); }], ['מחק (לסל של Drive)', () => trash([f]), 'red']]);
+}
+function sheet(title, acts) {
+  $('shT').innerHTML = title;
   $('shB').innerHTML = acts.map((a, i) => `<button data-i="${i}" class="${a[2] || ''}">${a[0]}</button>`).join('') + '<button data-i="x">ביטול</button>';
   $('shB').querySelectorAll('button').forEach((b) => (b.onclick = () => { closeSheet(); if (b.dataset.i !== 'x') acts[b.dataset.i][1](); }));
   $('sheet').style.display = 'flex';
@@ -254,26 +346,50 @@ async function rename(f) {
   try { await j(`${API}/files/${f.id}?fields=id`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: n }) }); show(); }
   catch (e) { toast('שינוי השם נכשל: ' + e.message); }
 }
-// ---- move: pick the item, walk to the target folder, press "העבר לכאן" (reuses the yellow bar of shared files)
-let moving = null;
-function startMove(f) {
-  moving = { ...f, from: (f.parents || [])[0] || cur().id };
-  $('shareTx').innerHTML = `<b>מעביר:</b> ${bdi(f.name)}<br>היכנס לתיקייה הרצויה ולחץ "העבר לכאן".`;
-  $('bShareUp').textContent = 'העלה לכאן'; $('share').style.display = 'block'; closeSearch(); show();
+// ---- move / copy: pick the items, walk to the target folder, press "העבר לכאן" (reuses the yellow bar of shared files)
+let moving = null; // { list, copy }
+function startMove(l, copy) {
+  if (!l.length) return;
+  moving = { copy, list: l.map((f) => ({ ...f, from: (f.parents || [])[0] || cur().id })) };
+  const n = l.length === 1 ? bdi(l[0].name) : l.length + ' פריטים', verb = copy ? 'העתק' : 'העבר';
+  $('shareTx').innerHTML = `<b>${copy ? 'מעתיק' : 'מעביר'}:</b> ${n}<br>היכנס לתיקייה הרצויה ולחץ "${verb} לכאן".`;
+  $('bShareUp').textContent = `${verb} ${l.length > 1 ? l.length + ' ' : ''}לכאן`; $('share').style.display = 'block'; closeSearch(); show();
 }
 function endMove() { moving = null; $('bShareUp').textContent = 'העלה לכאן'; $('share').style.display = 'none'; if (shared.length) loadShare(); }
+const JSON_H = { 'Content-Type': 'application/json' };
 async function moveHere() {
-  const f = moving, to = cur().id;
-  if (to === f.from) return toast('הפריט כבר בתיקייה הזו');
-  if (stack.some((x) => x.id === f.id)) return toast('אי אפשר להעביר תיקייה לתוך עצמה');
-  if (taken(f.name)) return toast('כבר יש כאן פריט בשם הזה');
-  try { await j(`${API}/files/${f.id}?addParents=${to}&removeParents=${f.from}&fields=id`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{}' }); endMove(); toast('הועבר'); show(); }
-  catch (e) { toast('ההעברה נכשלה: ' + e.message); }
+  const { list, copy } = moving, to = cur().id, bad = []; let ok = 0;
+  for (let i = 0; i < list.length; i++) {
+    const f = list[i];
+    setBar(`${copy ? 'מעתיק' : 'מעביר'} ${i + 1} מתוך ${list.length}: ${f.name}`, Math.round((i / list.length) * 100));
+    try {
+      if (copy) { const name = uniq(f.name); await j(`${API}/files/${f.id}/copy?fields=id`, { method: 'POST', headers: JSON_H, body: JSON.stringify({ name, parents: [to] }) }); items.push({ name, id: '' }); }
+      else {
+        if (to === f.from) throw new Error('כבר בתיקייה הזו');
+        if (stack.some((x) => x.id === f.id)) throw new Error('אי אפשר להעביר תיקייה לתוך עצמה');
+        if (taken(f.name)) throw new Error('כבר יש כאן פריט בשם הזה');
+        await j(`${API}/files/${f.id}?addParents=${to}&removeParents=${f.from}&fields=id`, { method: 'PATCH', headers: JSON_H, body: '{}' }); items.push({ name: f.name, id: f.id });
+      }
+      ok++;
+    } catch (e) { bad.push(`"${f.name}": ${e.message}`); }
+  }
+  setBar();
+  if (!ok) return toast(bad[0]); // nothing moved: the bar stays, pick another folder
+  endMove(); show();
+  toast(list.length === 1 ? (copy ? 'הועתק' : 'הועבר') : `${copy ? 'הועתקו' : 'הועברו'} ${ok} מתוך ${list.length}` + (bad.length ? ' · ' + bad[0] : ''));
 }
-async function trash(f) {
-  if (!confirm(`למחוק את "${f.name}"?\nהפריט יעבור לסל של Google Drive (אפשר לשחזר משם), וימחק גם מהמחשב בסנכרון הבא.`)) return;
-  try { await j(`${API}/files/${f.id}?fields=id`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ trashed: true }) }); show(); }
-  catch (e) { toast('המחיקה נכשלה: ' + e.message); }
+async function trash(l) {
+  const one = l.length === 1;
+  if (!confirm((one ? `למחוק את "${l[0].name}"?\nהפריט יעבור` : `למחוק ${l.length} פריטים?\nהפריטים יעברו`) + ' לסל של Google Drive (אפשר לשחזר משם), ' + (one ? 'וימחק' : 'וימחקו') + ' גם מהמחשב בסנכרון הבא.'
+    + (l.length > 50 ? '\n\nמעל 50 פריטים: TERA במחשב עשויה לשאול לפני שהיא מוחקת.' : ''))) return;
+  const bad = [];
+  for (let i = 0; i < l.length; i++) {
+    if (!one) setBar(`מוחק ${i + 1} מתוך ${l.length}`, Math.round((i / l.length) * 100));
+    try { await j(`${API}/files/${l[i].id}?fields=id`, { method: 'PATCH', headers: JSON_H, body: JSON.stringify({ trashed: true }) }); }
+    catch (e) { bad.push(`"${l[i].name}": ${e.message}`); }
+  }
+  setBar(); show(); // what failed stays selected
+  if (bad.length) toast(one ? 'המחיקה נכשלה: ' + bad[0] : `נמחקו ${l.length - bad.length} מתוך ${l.length} · ${bad[0]}`);
 }
 
 // ---- upload (resumable, one PUT per file with progress)
